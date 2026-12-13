@@ -3,6 +3,20 @@
 All notable changes to this project are documented here. Versions follow
 semantic versioning; every breakthrough is tagged and released on GitHub.
 
+## [1.0.0] - 2026-12-13
+
+### Added
+- **v1 scope complete: monitor/dashboard**, verified end-to-end against a real
+  metis-agent run on a local OpenAI-compatible model endpoint (run started,
+  streamed, completed with status `done`; transcript persisted).
+- Rewritten README: architecture diagram, run lifecycle table, HTTP surface
+  reference, roadmap.
+
+No functional changes since 0.1.0 — 1.0.0 marks completion of the v1 plan
+(start/watch/stop agent runs, live transcripts, history, localhost security
+model) with every stage verified: unit + integration tests (9/9), clippy
+clean, live smoke test, and a real end-to-end agent run.
+
 ## [0.1.0] - 2026-12-13
 
 ### Added
