@@ -3,6 +3,30 @@
 All notable changes to this project are documented here. Versions follow
 semantic versioning; every breakthrough is tagged and released on GitHub.
 
+## [1.3.0] - 2026-12-13
+
+### Added
+- **Authentication** for when the dashboard is reachable beyond loopback. The
+  loopback default is unchanged (no login); binding a non-loopback address — or
+  passing `--auth` — turns auth on automatically.
+- Single shared token, resolved in priority order: `NEXORA_TOKEN` env →
+  `<data>/token` (generated `0600` on first run, printed once at startup) → a
+  fresh 32-byte random token. Log in at `/login` (sets an `HttpOnly`,
+  `SameSite=Strict` cookie) or send `Authorization: Bearer <token>` for
+  scripts. `/login` and `/healthz` are the only public routes; HTML pages
+  redirect to `/login`, machine endpoints get `401`.
+- CSRF is mitigated by the `SameSite=Strict` cookie. No TLS in-process — a
+  reverse proxy is the documented path for exposing it.
+
+### Tests
+- 23/23 green (16 unit + 7 integration), clippy clean. New auth unit tests
+  (loopback detection, constant-time compare, cookie parsing, token
+  resolve/persist/0600/force) and integration tests driving the real router via
+  `tower::oneshot`: gated routes, cookie + Bearer acceptance, wrong-token
+  rejection, and the loopback no-auth default. Live smoke test confirmed every
+  behavior plus both auto-auth regressions (loopback stays open, non-loopback
+  generates a `0600` token).
+
 ## [1.2.0] - 2026-12-13
 
 ### Added

@@ -15,9 +15,9 @@ reverse-engineering the project from scratch.
 
 **Nexora** is an AI agent orchestration platform written in **Rust (edition
 2021)**, shipped as a **single binary**. v1 was deliberately narrow: a
-localhost dashboard that **starts, watches, and stops agent runs**. v1.1 adds
-the first orchestration layer: **pipelines** — sequential agent stages sharing
-one session context.
+localhost dashboard that **starts, watches, and stops agent runs**. v1.1 added
+the first orchestration layer (**pipelines** — sequential agent stages sharing
+one session context); v1.3 added **authentication** for non-loopback use.
 
 It does not implement the agents. It spawns any metis-compatible agent binary
 with `--json --once "<task>"` and ingests its NDJSON stdout. The event
@@ -26,7 +26,8 @@ coordination are **v2+** and must not leak into current code paths.
 
 Stack: `axum` (HTTP/SSE) + `askama` (server-rendered templates) + `tokio`
 (runtime, subprocesses) + `serde`/`serde_json` + `chrono` + `uuid` + `clap` +
-`anyhow`. No Node build step; the only JS is ~20 lines of vanilla SSE glue in
+`anyhow` + `rusqlite` (bundled SQLite list index) + `rand` (auth token).
+No Node build step; the only JS is ~20 lines of vanilla SSE glue in
 `templates/layout.html`.
 
 ---
@@ -42,6 +43,7 @@ nexora/
 │   ├── events.rs           # AgentEvent enum + parse_line (NDJSON contract)
 │   ├── store.rs            # Run/RunMeta/RunStatus, JSONL persistence
 │   ├── index.rs            # SQLite list index (derived cache over the JSONL)
+│   ├── auth.rs             # single-token auth: resolve/validate + require_auth middleware
 │   ├── pipeline.rs         # PipelineMeta/PipelineStore/PipelineRunner: sequential stages
 │   ├── spawn.rs            # Runner: subprocess lifecycle, read_stream, stop
 │   └── server.rs           # routes, handlers, templates, SSE, EventView
@@ -50,11 +52,12 @@ nexora/
 │   ├── index.html          # dashboard: run form + pipeline form + runs table (div#live)
 │   ├── run.html            # detail: back link + div#live + CURRENT_RUN const
 │   ├── pipeline.html       # detail: div#live + CURRENT_PIPELINE const
+│   ├── login.html          # standalone sign-in page (no SSE script)
 │   ├── fragment.html       # run panel + transcript (single render source)
 │   ├── pipeline_fragment.html  # pipeline panel + stage table (single render source)
 │   └── list_fragment.html  # runs table only (list live-refresh source)
 ├── tests/
-│   └── integration.rs      # fake-agent e2e: done / killed / process-group / crash / pipeline
+│   └── integration.rs      # fake-agent e2e: done / killed / process-group / crash / pipeline / auth
 └── .github/workflows/release.yml  # builds + attaches binary on v* tags
 ```
 
@@ -78,9 +81,15 @@ nexora/
 4. **The NDJSON contract is external.** `events.rs` must keep tolerating
    unknown types (`Other`) and malformed lines (dropped, not fatal). Changing
    the contract means changing metis-agent too — document in README first.
-5. **Localhost only, no auth.** `nexora serve` binds 127.0.0.1 by default and
-   there is no auth. Any feature that weakens this (binding 0.0.0.0, exposing
-   run control) requires an auth story first.
+5. **Auth posture: loopback is open, anywhere else is gated.** `nexora serve`
+   binds 127.0.0.1 by default with no login (the v1 posture). A non-loopback
+   bind — or `--auth` — turns auth on: one shared token (`NEXORA_TOKEN` env →
+   `<data>/token` written `0600` → generated and printed once) checked by the
+   `require_auth` middleware in `auth.rs`. Only `/login` and `/healthz` are
+   public; HTML pages redirect to `/login`, machine endpoints (fragments, SSE,
+   POSTs) get 401. CSRF rides on the `SameSite=Strict` cookie. Never add a route
+   that bypasses the middleware without a deliberate reason; never re-print or
+   log the token after the one-time startup line.
 6. **Templates are the view layer.** Askama structs in `server.rs` must match
    template variables exactly (compile-time checked). Display formatting that
    templates can't do (chrono types, Options) lives in small `*_fmt()` methods
@@ -128,6 +137,9 @@ nexora/
 - `shortcut: agent stderr discarded (stdout NDJSON carries everything), revisit if agents need crash diagnostics.`
 - `shortcut: SSE broadcast capacity 1024 with drop-and-self-heal semantics, no replay buffer — runs are persisted, so re-fetch is the recovery path.`
 - API keys are handed via `METIS_API_KEY` env (fixed in 1.1.0; was argv before).
+- `shortcut: auth is a single shared token (one user), no accounts/rotation — add a user store only if multi-user is ever needed.`
+- `shortcut: no TLS in-process — put a reverse proxy (Caddy/nginx/Tailscale) in front for anything beyond localhost.`
+- `shortcut: CSRF via SameSite=Strict cookie only (no separate Origin check) — fine for same-host deploys; add Origin validation behind unusual proxies.`
 
 ---
 
@@ -140,6 +152,7 @@ nexora/
 | New route/handler | `server.rs` | manual: `cargo run` + curl |
 | Spawn behavior | `spawn.rs` | `tests/integration.rs` (fake agent) |
 | Pipeline behavior | `pipeline.rs` | `tests/integration.rs` (2-stage pipeline test) |
+| Auth / middleware | `auth.rs` | `tests/integration.rs` (auth gating + loopback-default tests) |
 | Storage format | `store.rs` | store unit tests (round-trip + torn-write) |
 
 ```sh
@@ -162,4 +175,4 @@ a case there before touching `read_stream`.
    `.github/workflows/release.yml` builds `target/release/nexora` and attaches
    it to the GitHub Release with generated notes.
 4. Released: **v1.0.0** (v1 complete), **v1.1.0** (pipelines + env key
-   handoff + auto-approve), **v1.2.0** (SQLite list index).
+   handoff + auto-approve), **v1.2.0** (SQLite list index), **v1.3.0** (auth).

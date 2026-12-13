@@ -4,12 +4,38 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use nexora::auth::Auth;
 use nexora::index::Index;
 use nexora::pipeline::{PipelineRunner, PipelineStatus, PipelineStore, StartPipeline};
+use nexora::server::{router, AppState};
 use nexora::spawn::{Runner, ServerEvent, StartRun};
 use nexora::store::{RunStatus, Store};
 use tokio::sync::broadcast;
+use tower::ServiceExt;
 use uuid::Uuid;
+
+/// Build a fully-wired router over a fresh temp data dir, with `auth` as given.
+/// Used to exercise the auth middleware end-to-end without a network listener.
+fn auth_router(auth: Option<Arc<Auth>>) -> axum::Router {
+    let data = std::env::temp_dir().join(format!("nexora-auth-it-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&data).unwrap();
+    let index = Arc::new(Index::new(&data).unwrap());
+    let store = Store::new(&data, index.clone()).unwrap();
+    let (tx, _rx) = broadcast::channel::<ServerEvent>(64);
+    let runner = Arc::new(Runner::new(store, tx.clone()));
+    let pipelines = Arc::new(PipelineRunner::new(
+        PipelineStore::new(&data, index).unwrap(),
+        runner.clone(),
+        tx,
+    ));
+    router(AppState {
+        runner,
+        pipelines,
+        auth,
+    })
+}
 
 /// Open a store over `data` with its own index connection (for assertions that
 /// re-read from disk in a test). The index reconciles from the JSONL files.
@@ -232,4 +258,95 @@ async fn pipeline_runs_stages_sequentially_and_links_runs() {
 
     std::fs::remove_dir_all(&agent_dir).ok();
     std::fs::remove_dir_all(&data).ok();
+}
+
+// ---------- auth ----------
+
+#[tokio::test]
+async fn auth_gates_routes_when_enabled() {
+    let app = auth_router(Some(Arc::new(Auth { token: "t0ken".into() })));
+
+    // Public routes need no token.
+    let res = app
+        .clone()
+        .oneshot(Request::builder().uri("/healthz").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let res = app
+        .clone()
+        .oneshot(Request::builder().uri("/login").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // Gated: the dashboard redirects to /login; machine endpoints get 401.
+    let res = app
+        .clone()
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::SEE_OTHER);
+    assert_eq!(res.headers().get(header::LOCATION).unwrap().to_str().unwrap(), "/login");
+    let res = app
+        .clone()
+        .oneshot(Request::builder().uri("/fragment").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    // Valid cookie passes; valid bearer passes; wrong bearer is rejected.
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .header(header::COOKIE, "nexora_session=t0ken")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/fragment")
+                .header(header::AUTHORIZATION, "Bearer t0ken")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/fragment")
+                .header(header::AUTHORIZATION, "Bearer wrong")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn auth_disabled_passes_everything() {
+    // The loopback default: no auth, every route reachable (v1 posture).
+    let app = auth_router(None);
+    let res = app
+        .clone()
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let res = app
+        .oneshot(Request::builder().uri("/fragment").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
 }

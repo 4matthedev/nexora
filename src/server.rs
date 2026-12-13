@@ -5,15 +5,18 @@
 use askama::Template;
 use axum::{
     extract::{Form, Path, Query, State},
-    response::{Html, Redirect, Sse, sse::KeepAlive},
+    http::{header::SET_COOKIE},
+    middleware,
+    response::{Html, IntoResponse, Redirect, Response, Sse, sse::KeepAlive},
     routing::{get, post},
-    Router,
+    Json, Router,
 };
 use serde::Deserialize;
 use std::sync::Arc;
 use tokio_stream::{StreamExt, wrappers::BroadcastStream};
 use uuid::Uuid;
 
+use crate::auth::{require_auth, session_cookie, Auth};
 use crate::events::AgentEvent;
 use crate::pipeline::{Pipeline, PipelineRunner, StartPipeline};
 use crate::spawn::{Runner, StartRun};
@@ -23,6 +26,9 @@ use crate::store::Run;
 pub struct AppState {
     pub runner: Arc<Runner>,
     pub pipelines: Arc<PipelineRunner>,
+    /// `None` keeps the loopback no-auth default; `Some` gates every route but
+    /// `/login` and `/healthz`.
+    pub auth: Option<Arc<Auth>>,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -38,6 +44,11 @@ pub fn router(state: AppState) -> Router {
         .route("/pipelines/{id}/fragment", get(pipeline_fragment))
         .route("/pipelines/{id}/stop", post(stop_pipeline))
         .route("/api/events", get(sse_stream))
+        // Public: the login form and a liveness probe. The middleware below
+        // skips these paths, so they stay reachable without a token.
+        .route("/login", get(login_form).post(login_submit))
+        .route("/healthz", get(healthz))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_auth))
         .with_state(state)
 }
 
@@ -82,6 +93,14 @@ struct PipelineTemplate<'a> {
 #[template(path = "pipeline_fragment.html")]
 struct PipelineFragmentTemplate<'a> {
     pipeline: &'a Pipeline,
+}
+
+/// Standalone login page (does not extend the layout, so it carries no SSE
+/// script — there is nothing live to render before authentication).
+#[derive(Template)]
+#[template(path = "login.html")]
+struct LoginTemplate<'a> {
+    error: Option<&'a str>,
 }
 
 /// A pre-rendered event row. Built in Rust so templates never match on enums
@@ -179,6 +198,49 @@ async fn list_fragment(State(state): State<AppState>) -> Html<String> {
         Ok(runs) => render(ListFragmentTemplate { runs: &runs }),
         Err(e) => Html(format!("<pre>{e}</pre>")),
     }
+}
+
+// ---------- auth ----------
+
+#[derive(Deserialize)]
+struct LoginQuery {
+    error: Option<String>,
+}
+
+/// The login form. Public (the middleware skips `/login`). When auth is off
+/// there is nothing to sign into, so send the user home instead.
+async fn login_form(State(state): State<AppState>, Query(q): Query<LoginQuery>) -> Response {
+    if state.auth.is_none() {
+        return Redirect::to("/").into_response();
+    }
+    render(LoginTemplate { error: q.error.as_deref() }).into_response()
+}
+
+#[derive(Deserialize)]
+struct LoginForm {
+    token: String,
+}
+
+/// Validate the token, set the session cookie, and send the user home. A wrong
+/// token bounces back to the form with an error; the token is never echoed.
+async fn login_submit(State(state): State<AppState>, Form(form): Form<LoginForm>) -> Response {
+    let auth = match &state.auth {
+        None => return Redirect::to("/").into_response(),
+        Some(a) => a,
+    };
+    if auth.is_valid(form.token.trim()) {
+        let mut res = Redirect::to("/").into_response();
+        res.headers_mut().insert(SET_COOKIE, session_cookie(&auth.token));
+        res
+    } else {
+        Redirect::to("/login?error=wrong+token").into_response()
+    }
+}
+
+/// Liveness probe. Public, so a reverse proxy or uptime check can poll it
+/// without credentials.
+async fn healthz() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "status": "ok" }))
 }
 
 #[derive(Deserialize)]

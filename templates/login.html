@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nexora — Sign in</title>
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;--accent:#58a6ff;--err:#f85149}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:28px;width:100%;max-width:360px;margin:20px}
+.logo{font-weight:700;font-size:18px;letter-spacing:.4px;margin-bottom:4px}
+.sub{color:var(--muted);font-size:13px;margin-bottom:18px}
+label{display:block;margin:10px 0 4px;color:var(--muted);font-size:13px}
+input{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px 10px;font:inherit}
+button{background:var(--accent);border:0;color:#0d1117;font-weight:600;border-radius:6px;padding:8px 16px;cursor:pointer;margin-top:14px;width:100%}
+.error-box{background:#f8514922;border:1px solid var(--err);color:var(--err);border-radius:6px;padding:10px 14px;margin-bottom:16px;font-size:14px}
+.hint{color:var(--muted);font-size:12px;margin-top:14px}
+code{background:var(--bg);padding:1px 5px;border-radius:4px;font-size:12px}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="logo">NEXORA</div>
+  <div class="sub">AI agent orchestration</div>
+  {% if let Some(err) = error %}
+  <div class="error-box">{{ err }}</div>
+  {% endif %}
+  <form method="post" action="/login">
+    <label for="token">Access token</label>
+    <input id="token" name="token" type="password" autofocus required
+           placeholder="paste the token from the server log">
+    <button type="submit">Sign in</button>
+  </form>
+  <div class="hint">
+    Token lives in <code>&lt;data&gt;/token</code>, or set <code>NEXORA_TOKEN</code>.
+    Scripts can skip this and send <code>Authorization: Bearer &lt;token&gt;</code>.
+  </div>
+</div>
+</body>
+</html>

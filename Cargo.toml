@@ -1,6 +1,6 @@
 [package]
 name = "nexora"
-version = "1.2.0"
+version = "1.3.0"
 edition = "2021"
 description = "AI agent orchestration platform — monitor and control agent runs"
 license = "MIT"
@@ -20,11 +20,18 @@ anyhow = "1"
 # `bundled` feature compiles SQLite into the binary — no system dependency,
 # single-binary guarantee preserved. JSONL stays the source of truth.
 rusqlite = { version = "0.32", features = ["bundled"] }
+# Cryptographic randomness for the auth token (a credential must be
+# unpredictable). Pinned to 0.8 for the stable thread_rng/RngCore API.
+rand = "0.8"
 
 # killpg: stop an agent's whole process group (its shell-tool subprocesses
 # inherit stdout and would otherwise keep the run alive after a stop).
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+# oneshot: drive the axum router as a service in tests (no network, no client).
+tower = { version = "0.5", features = ["util"] }
 
 [profile.release]
 strip = true
