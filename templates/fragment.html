@@ -1,0 +1,29 @@
+<div class="panel">
+  <h1>Run <span class="badge {{ run.meta.status.label() }}">{{ run.meta.status.label() }}</span></h1>
+  <div class="meta-grid">
+    <span class="k">Task</span><span>{{ run.meta.task }}</span>
+    <span class="k">Agent</span><span><code>{{ run.meta.agent }}</code></span>
+    <span class="k">Model</span><span>{{ run.meta.model.as_deref().unwrap_or("provider default") }}</span>
+    <span class="k">Base URL</span><span>{{ run.meta.base_url.as_deref().unwrap_or("provider default") }}</span>
+    <span class="k">Started</span><span>{{ run.meta.started_fmt() }}</span>
+    <span class="k">Duration</span><span>{{ run.duration_fmt() }}</span>
+  </div>
+  {% if run.meta.status.label() == "running" %}
+  <form method="post" action="/runs/{{ run.meta.id }}/stop">
+    <button type="submit" class="danger">Stop run</button>
+  </form>
+  {% endif %}
+</div>
+
+<div class="panel">
+  <h2>Transcript</h2>
+  {% if events.is_empty() %}
+  <p class="muted">Waiting for the agent to emit its first event…</p>
+  {% endif %}
+  {% for ev in events %}
+  <div class="event {{ ev.css }}">
+    <div class="t">{{ ev.title }}</div>
+    {% if !ev.body.is_empty() %}<pre>{{ ev.body }}</pre>{% endif %}
+  </div>
+  {% endfor %}
+</div>

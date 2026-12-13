@@ -1,0 +1,9 @@
+{% extends "layout.html" %}
+{% block title %}Run {{ run.meta.id }} — Nexora{% endblock %}
+{% block content %}
+<p class="back"><a href="/">← All runs</a></p>
+<div id="live">
+{% include "fragment.html" %}
+</div>
+<script>const CURRENT_RUN = "{{ run.meta.id }}";</script>
+{% endblock %}

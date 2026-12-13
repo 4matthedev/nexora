@@ -1,0 +1,20 @@
+<div class="panel">
+  <h2>Runs</h2>
+  {% if runs.is_empty() %}
+  <p class="muted">No runs yet — start one above.</p>
+  {% else %}
+  <table>
+    <tr><th>Status</th><th>Task</th><th>Agent</th><th>Model</th><th>Started</th><th>Duration</th></tr>
+    {% for run in runs %}
+    <tr>
+      <td><span class="badge {{ run.meta.status.label() }}">{{ run.meta.status.label() }}</span></td>
+      <td><a href="/runs/{{ run.meta.id }}">{{ run.meta.task }}</a></td>
+      <td>{{ run.meta.agent }}</td>
+      <td>{{ run.meta.model.as_deref().unwrap_or("—") }}</td>
+      <td>{{ run.meta.started_fmt() }}</td>
+      <td>{{ run.duration_fmt() }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+</div>

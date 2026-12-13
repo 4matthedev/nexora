@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Nexora{% endblock %}</title>
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;--accent:#58a6ff;--ok:#3fb950;--err:#f85149;--warn:#d29922}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+a{color:var(--accent);text-decoration:none}
+header{padding:14px 22px;border-bottom:1px solid var(--border);display:flex;align-items:baseline;gap:14px}
+header .logo{font-weight:700;font-size:18px;letter-spacing:.4px}
+header .sub{color:var(--muted);font-size:13px}
+main{max-width:1000px;margin:0 auto;padding:22px}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:16px;margin-bottom:18px}
+h1{font-size:20px;margin:0 0 12px}
+h2{font-size:16px;margin:0 0 10px}
+label{display:block;margin:10px 0 4px;color:var(--muted);font-size:13px}
+input,textarea{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px 10px;font:inherit}
+textarea{min-height:70px;resize:vertical}
+button{background:var(--accent);border:0;color:#0d1117;font-weight:600;border-radius:6px;padding:8px 16px;cursor:pointer;margin-top:12px}
+button.danger{background:var(--err);color:#fff}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);font-size:14px}
+th{color:var(--muted);font-weight:600}
+.badge{display:inline-block;padding:1px 9px;border-radius:10px;font-size:12px;font-weight:600}
+.badge.running{background:#1f6feb33;color:var(--accent)}
+.badge.done{background:#23863633;color:var(--ok)}
+.badge.error{background:#f8514933;color:var(--err)}
+.badge.killed{background:#d2992233;color:var(--warn)}
+.error-box{background:#f8514922;border:1px solid var(--err);color:var(--err);border-radius:6px;padding:10px 14px;margin-bottom:16px}
+.muted{color:var(--muted)}
+pre{white-space:pre-wrap;word-break:break-word;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;margin:6px 0;font-size:13px}
+.event{border-left:3px solid var(--border);padding:8px 12px;margin:8px 0;background:var(--panel);border-radius:0 6px 6px 0}
+.event .t{font-size:12px;font-weight:600;color:var(--muted);margin-bottom:4px}
+.event.text{border-left-color:var(--accent)}
+.event.tool{border-left-color:var(--warn)}
+.event.done{border-left-color:var(--ok)}
+.event.error{border-left-color:var(--err)}
+.event.compact{border-left-color:#a371f7}
+.back{font-size:13px}
+.meta-grid{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:14px}
+.meta-grid .k{color:var(--muted)}
+code{background:var(--bg);padding:1px 5px;border-radius:4px;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <a class="logo" href="/">NEXORA</a>
+  <span class="sub">AI agent orchestration</span>
+</header>
+<main>
+{% block content %}{% endblock %}
+</main>
+<script>
+// One global SSE connection per page. Any message re-fetches the
+// server-rendered fragment for the visible content, so templates remain the
+// single source of rendering. A dropped message self-heals on the next one.
+const es = new EventSource("/api/events");
+es.onmessage = (e) => {
+  const msg = JSON.parse(e.data);
+  const el = document.getElementById("live");
+  if (!el) return;
+  if (typeof CURRENT_RUN !== "undefined") {
+    if (msg.run_id !== CURRENT_RUN) return;
+    fetch("/runs/" + CURRENT_RUN + "/fragment")
+      .then(r => r.text())
+      .then(html => { el.innerHTML = html; });
+  } else {
+    fetch("/fragment")
+      .then(r => r.text())
+      .then(html => { el.innerHTML = html; });
+  }
+};
+</script>
+</body>
+</html>

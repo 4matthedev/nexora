@@ -1,0 +1,30 @@
+{% extends "layout.html" %}
+{% block title %}Nexora — Runs{% endblock %}
+{% block content %}
+{% if let Some(err) = error %}
+<div class="error-box">{{ err }}</div>
+{% endif %}
+
+<div class="panel">
+  <h1>Start a run</h1>
+  <form method="post" action="/runs">
+    <label for="task">Task</label>
+    <textarea id="task" name="task" required placeholder="What should the agent do?"></textarea>
+    <label for="agent">Agent binary</label>
+    <input id="agent" name="agent" placeholder="{{ default_agent }}">
+    <label for="model">Model</label>
+    <input id="model" name="model" placeholder="provider default">
+    <label for="base_url">Base URL (OpenAI-compatible)</label>
+    <input id="base_url" name="base_url" placeholder="e.g. http://localhost:8080/v1">
+    <label for="api_key">API key</label>
+    <input id="api_key" name="api_key" type="password" placeholder="optional">
+    <label for="dir">Working directory</label>
+    <input id="dir" name="dir" placeholder="current directory">
+    <button type="submit">Start run</button>
+  </form>
+</div>
+
+<div id="live">
+{% include "list_fragment.html" %}
+</div>
+{% endblock %}
