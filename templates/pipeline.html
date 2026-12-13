@@ -1,0 +1,9 @@
+{% extends "layout.html" %}
+{% block title %}Pipeline {{ pipeline.meta.id }} — Nexora{% endblock %}
+{% block content %}
+<p class="back"><a href="/">← Dashboard</a></p>
+<div id="live">
+{% include "pipeline_fragment.html" %}
+</div>
+<script>const CURRENT_PIPELINE = "{{ pipeline.meta.id }}";</script>
+{% endblock %}

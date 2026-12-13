@@ -11,6 +11,7 @@ use std::sync::Arc;
 use clap::Parser;
 use tokio::sync::broadcast;
 
+use nexora::pipeline;
 use nexora::server::{router, AppState};
 use nexora::spawn::{Runner, ServerEvent};
 use nexora::store::Store;
@@ -62,8 +63,10 @@ async fn main() -> anyhow::Result<()> {
     // Capacity headroom for streamed text deltas; a lagging SSE client drops
     // messages but self-heals because live pages re-fetch fragments anyway.
     let (tx, _rx) = broadcast::channel::<ServerEvent>(1024);
-    let runner = Arc::new(Runner::new(store, tx));
-    let app = router(AppState { runner });
+    let runner = Arc::new(Runner::new(store, tx.clone()));
+    let pipeline_store = pipeline::PipelineStore::new(&data_dir(&cli))?;
+    let pipelines = Arc::new(pipeline::PipelineRunner::new(pipeline_store, runner.clone(), tx));
+    let app = router(AppState { runner, pipelines });
 
     let listener = tokio::net::TcpListener::bind(&listen).await?;
     println!(

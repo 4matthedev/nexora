@@ -15,12 +15,14 @@ use tokio_stream::{StreamExt, wrappers::BroadcastStream};
 use uuid::Uuid;
 
 use crate::events::AgentEvent;
+use crate::pipeline::{Pipeline, PipelineRunner, StartPipeline};
 use crate::spawn::{Runner, StartRun};
 use crate::store::Run;
 
 #[derive(Clone)]
 pub struct AppState {
     pub runner: Arc<Runner>,
+    pub pipelines: Arc<PipelineRunner>,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -31,6 +33,10 @@ pub fn router(state: AppState) -> Router {
         .route("/runs/{id}", get(run_detail))
         .route("/runs/{id}/fragment", get(run_fragment))
         .route("/runs/{id}/stop", post(stop_run))
+        .route("/pipelines", post(start_pipeline))
+        .route("/pipelines/{id}", get(pipeline_detail))
+        .route("/pipelines/{id}/fragment", get(pipeline_fragment))
+        .route("/pipelines/{id}/stop", post(stop_pipeline))
         .route("/api/events", get(sse_stream))
         .with_state(state)
 }
@@ -41,6 +47,7 @@ pub fn router(state: AppState) -> Router {
 #[template(path = "index.html")]
 struct IndexTemplate<'a> {
     runs: &'a [Run],
+    pipelines: &'a [Pipeline],
     error: Option<&'a str>,
     default_agent: &'a str,
 }
@@ -63,6 +70,18 @@ struct FragmentTemplate<'a> {
 #[template(path = "list_fragment.html")]
 struct ListFragmentTemplate<'a> {
     runs: &'a [Run],
+}
+
+#[derive(Template)]
+#[template(path = "pipeline.html")]
+struct PipelineTemplate<'a> {
+    pipeline: &'a Pipeline,
+}
+
+#[derive(Template)]
+#[template(path = "pipeline_fragment.html")]
+struct PipelineFragmentTemplate<'a> {
+    pipeline: &'a Pipeline,
 }
 
 /// A pre-rendered event row. Built in Rust so templates never match on enums
@@ -140,14 +159,17 @@ struct IndexQuery {
 }
 
 async fn index(State(state): State<AppState>, Query(q): Query<IndexQuery>) -> Html<String> {
-    match state.runner.store().list() {
-        Ok(runs) => render(IndexTemplate {
-            runs: &runs,
-            error: q.error.as_deref(),
-            default_agent: &default_agent(),
-        }),
-        Err(e) => Html(format!("<h1>Store error</h1><pre>{e}</pre>")),
-    }
+    let runs = match state.runner.store().list() {
+        Ok(runs) => runs,
+        Err(e) => return Html(format!("<h1>Store error</h1><pre>{e}</pre>")),
+    };
+    let pipelines = state.pipelines.store().list().unwrap_or_default();
+    render(IndexTemplate {
+        runs: &runs,
+        pipelines: &pipelines,
+        error: q.error.as_deref(),
+        default_agent: &default_agent(),
+    })
 }
 
 /// Runs table only (no layout); re-fetched by the dashboard on every SSE
@@ -181,11 +203,77 @@ async fn start_run(State(state): State<AppState>, Form(form): Form<StartForm>) -
         base_url: non_empty(form.base_url),
         api_key: non_empty(form.api_key),
         dir: non_empty(form.dir),
+        session: None,
+        system: None,
+        auto_approve: false,
+        pipeline: None,
     };
     match state.runner.start(req) {
         Ok(id) => Redirect::to(&format!("/runs/{id}")),
         Err(e) => Redirect::to(&format!("/?error={}", pct_encode(&e.to_string()))),
     }
+}
+
+/// Pipeline form: one task per line in `tasks`; the checkbox arrives as
+/// "on" (or the value itself) when checked.
+#[derive(Deserialize)]
+struct StartPipelineForm {
+    name: Option<String>,
+    tasks: String,
+    agent: Option<String>,
+    model: Option<String>,
+    base_url: Option<String>,
+    api_key: Option<String>,
+    dir: Option<String>,
+    auto_approve: Option<String>,
+}
+
+async fn start_pipeline(State(state): State<AppState>, Form(form): Form<StartPipelineForm>) -> Redirect {
+    let tasks: Vec<String> = form
+        .tasks
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    if tasks.is_empty() {
+        return Redirect::to("/?error=pipeline+needs+at+one+task");
+    }
+    let req = StartPipeline {
+        name: non_empty(form.name),
+        tasks,
+        agent: non_empty(form.agent).unwrap_or_else(default_agent),
+        model: non_empty(form.model),
+        base_url: non_empty(form.base_url),
+        api_key: non_empty(form.api_key),
+        dir: non_empty(form.dir),
+        auto_approve: form.auto_approve.as_deref() == Some("on"),
+    };
+    match state.pipelines.start(req) {
+        Ok(id) => Redirect::to(&format!("/pipelines/{id}")),
+        Err(e) => Redirect::to(&format!("/?error={}", pct_encode(&e.to_string()))),
+    }
+}
+
+async fn pipeline_detail(State(state): State<AppState>, Path(id): Path<Uuid>) -> Html<String> {
+    match state.pipelines.store().get(id) {
+        Ok(Some(pipeline)) => render(PipelineTemplate { pipeline: &pipeline }),
+        Ok(None) => Html("<h1>Pipeline not found</h1><p><a href=\"/\">Back to dashboard</a></p>".into()),
+        Err(e) => Html(format!("<h1>Error</h1><pre>{e}</pre>")),
+    }
+}
+
+/// Pipeline status + stage table, re-fetched by the live page on SSE messages.
+async fn pipeline_fragment(State(state): State<AppState>, Path(id): Path<Uuid>) -> Html<String> {
+    match state.pipelines.store().get(id) {
+        Ok(Some(pipeline)) => render(PipelineFragmentTemplate { pipeline: &pipeline }),
+        Ok(None) => Html(String::new()),
+        Err(e) => Html(format!("<pre>{e}</pre>")),
+    }
+}
+
+async fn stop_pipeline(State(state): State<AppState>, Path(id): Path<Uuid>) -> Redirect {
+    state.pipelines.stop(id);
+    Redirect::to(&format!("/pipelines/{id}"))
 }
 
 async fn run_detail(State(state): State<AppState>, Path(id): Path<Uuid>) -> Html<String> {

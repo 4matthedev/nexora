@@ -31,6 +31,14 @@ pub struct StartRun {
     pub base_url: Option<String>,
     pub api_key: Option<String>,
     pub dir: Option<String>,
+    /// Named metis session for context continuity (pipeline stages share one).
+    pub session: Option<String>,
+    /// System prompt override (per-stage roles).
+    pub system: Option<String>,
+    /// Run dangerous tool calls without asking (unattended stages need it).
+    pub auto_approve: bool,
+    /// Pipeline linkage: (pipeline_id, stage_index).
+    pub pipeline: Option<(Uuid, usize)>,
 }
 
 /// Events broadcast to SSE subscribers.
@@ -39,6 +47,12 @@ pub struct StartRun {
 pub enum ServerEvent {
     Event { run_id: Uuid, event: AgentEvent },
     Status { run_id: Uuid, status: RunStatus },
+    /// Pipeline progress: phase "stage" (stage field set) or "status" (final).
+    Pipeline {
+        pipeline_id: Uuid,
+        phase: String,
+        stage: Option<usize>,
+    },
 }
 
 pub struct Runner {
@@ -69,7 +83,13 @@ impl Runner {
     pub fn start(&self, req: StartRun) -> Result<Uuid> {
         let mut stored = self
             .store
-            .create(&req.task, &req.agent, req.model.as_deref(), req.base_url.as_deref())
+            .create(
+                &req.task,
+                &req.agent,
+                req.model.as_deref(),
+                req.base_url.as_deref(),
+                req.pipeline,
+            )
             .context("creating run record")?;
         let id = stored.run.meta.id;
 
@@ -81,14 +101,29 @@ impl Runner {
         if let Some(u) = &req.base_url {
             cmd.arg("--base-url").arg(u);
         }
-        // An API key passed via argv is visible in `ps` on the same machine;
-        // acceptable for a localhost single-user tool (documented in README).
+        // The key goes via the environment, never argv: argv is readable in
+        // `ps` by every process on the machine. metis reads METIS_API_KEY as
+        // the generic fallback for all providers.
         if let Some(k) = &req.api_key {
-            cmd.arg("--api-key").arg(k);
+            cmd.env("METIS_API_KEY", k);
+        }
+        if let Some(s) = &req.session {
+            cmd.arg("--session").arg(s);
+        }
+        if let Some(s) = &req.system {
+            cmd.arg("--system").arg(s);
+        }
+        if req.auto_approve {
+            cmd.arg("--auto-approve");
         }
         if let Some(d) = &req.dir {
             cmd.current_dir(d);
         }
+        // Run the agent in its own process group so a stop can kill it *and*
+        // any shell-tool subprocesses it spawned (they inherit stdout and
+        // would otherwise keep the run alive after a stop). Unix only.
+        #[cfg(unix)]
+        cmd.process_group(0);
         // stderr is dropped for v1: the NDJSON contract on stdout carries
         // everything the dashboard needs; agent startup failures surface as
         // spawn errors or a synthetic error event below.
@@ -157,8 +192,14 @@ async fn read_stream(
                 }
             }
             _ = stop_rx.recv() => {
-                // Operator asked to stop: kill the child; stdout will hit EOF.
+                // Operator asked to stop: kill the agent's whole process group
+                // (child + any shell-tool subprocesses) so stdout hits EOF.
                 killed = true;
+                #[cfg(unix)]
+                if let Some(pid) = child.id() {
+                    // Child is the group leader (process_group(0) at spawn).
+                    unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL); }
+                }
                 let _ = child.start_kill();
             }
         }

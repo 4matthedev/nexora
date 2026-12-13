@@ -43,6 +43,13 @@ pub struct RunMeta {
     pub status: RunStatus,
     pub started_at: DateTime<Utc>,
     pub ended_at: Option<DateTime<Utc>>,
+    /// Set when this run is a stage of a pipeline (v2). `default` keeps
+    /// pre-v2 run files loadable.
+    #[serde(default)]
+    pub pipeline_id: Option<Uuid>,
+    /// 0-based stage index within the pipeline.
+    #[serde(default)]
+    pub stage: Option<usize>,
 }
 
 impl RunMeta {
@@ -78,16 +85,21 @@ impl Run {
 
     /// Human-readable duration for templates ("842 ms", "12s", "3m 04s").
     pub fn duration_fmt(&self) -> String {
-        match self.duration_ms() {
-            None => "—".to_string(),
-            Some(ms) if ms < 1_000 => format!("{ms} ms"),
-            Some(ms) => {
-                let s = ms / 1_000;
-                if s < 60 {
-                    format!("{s}s")
-                } else {
-                    format!("{}m {:02}s", s / 60, s % 60)
-                }
+        format_duration(self.duration_ms())
+    }
+}
+
+/// Shared duration formatting for runs and pipelines.
+pub fn format_duration(ms: Option<u64>) -> String {
+    match ms {
+        None => "—".to_string(),
+        Some(ms) if ms < 1_000 => format!("{ms} ms"),
+        Some(ms) => {
+            let s = ms / 1_000;
+            if s < 60 {
+                format!("{s}s")
+            } else {
+                format!("{}m {:02}s", s / 60, s % 60)
             }
         }
     }
@@ -112,12 +124,14 @@ impl Store {
     }
 
     /// Create a new run record (status Running) and write its meta line.
+    /// `pipeline` links the run to a pipeline stage: (pipeline_id, stage_index).
     pub fn create(
         &self,
         task: &str,
         agent: &str,
         model: Option<&str>,
         base_url: Option<&str>,
+        pipeline: Option<(Uuid, usize)>,
     ) -> Result<StoredRun> {
         let id = Uuid::new_v4();
         let path = self.dir.join(format!("{id}.jsonl"));
@@ -130,6 +144,8 @@ impl Store {
             status: RunStatus::Running,
             started_at: Utc::now(),
             ended_at: None,
+            pipeline_id: pipeline.map(|(id, _)| id),
+            stage: pipeline.map(|(_, stage)| stage),
         };
         let mut file = std::fs::File::create(&path)
             .with_context(|| format!("creating run file {}", path.display()))?;
@@ -255,7 +271,13 @@ mod tests {
         let store = Store::new(&dir).unwrap();
 
         let mut stored = store
-            .create("fix the tests", "/bin/true", Some("llama3"), Some("http://localhost:8080"))
+            .create(
+                "fix the tests",
+                "/bin/true",
+                Some("llama3"),
+                Some("http://localhost:8080"),
+                None,
+            )
             .unwrap();
         let id = stored.run.meta.id;
         assert_eq!(stored.run.meta.status, RunStatus::Running);
@@ -287,7 +309,7 @@ mod tests {
     fn malformed_event_line_is_skipped_on_load() {
         let dir = std::env::temp_dir().join(format!("nexora-test-{}", Uuid::new_v4()));
         let store = Store::new(&dir).unwrap();
-        let mut stored = store.create("t", "/bin/true", None, None).unwrap();
+        let mut stored = store.create("t", "/bin/true", None, None, None).unwrap();
         stored.push_event(&AgentEvent::Step { step: 1 }).unwrap();
         // Simulate a torn write: append garbage directly.
         use std::io::Write;

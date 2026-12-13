@@ -1,7 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}Run {{ run.meta.id }} — Nexora{% endblock %}
 {% block content %}
-<p class="back"><a href="/">← All runs</a></p>
+<p class="back"><a href="/">← All runs</a>{% if let Some(pid) = run.meta.pipeline_id %} · <a href="/pipelines/{{ pid }}">pipeline</a> (stage {{ run.meta.stage.unwrap_or(0) + 1 }}){% endif %}</p>
 <div id="live">
 {% include "fragment.html" %}
 </div>

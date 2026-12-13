@@ -24,7 +24,54 @@
   </form>
 </div>
 
+<div class="panel">
+  <h1>Start a pipeline</h1>
+  <p class="muted">Stages run sequentially and share one metis session, so later stages see what earlier stages did. One task per line.</p>
+  <form method="post" action="/pipelines">
+    <label for="p_name">Name (optional)</label>
+    <input id="p_name" name="name" placeholder="e.g. research → implement">
+    <label for="p_tasks">Stages (one task per line)</label>
+    <textarea id="p_tasks" name="tasks" required rows="4" placeholder="Summarize the repo&#10;Write tests for the summary"></textarea>
+    <label for="p_agent">Agent binary</label>
+    <input id="p_agent" name="agent" placeholder="{{ default_agent }}">
+    <label for="p_model">Model</label>
+    <input id="p_model" name="model" placeholder="provider default">
+    <label for="p_base_url">Base URL (OpenAI-compatible)</label>
+    <input id="p_base_url" name="base_url" placeholder="e.g. http://localhost:8080/v1">
+    <label for="p_api_key">API key</label>
+    <input id="p_api_key" name="api_key" type="password" placeholder="optional, passed via METIS_API_KEY env — never argv, never stored">
+    <label for="p_dir">Working directory</label>
+    <input id="p_dir" name="dir" placeholder="current directory">
+    <label style="display:flex;align-items:center;gap:8px;margin-top:10px">
+      <input type="checkbox" name="auto_approve" style="width:auto">
+      Auto-approve dangerous tool calls (unattended stages need this)
+    </label>
+    <button type="submit">Start pipeline</button>
+  </form>
+</div>
+
 <div id="live">
 {% include "list_fragment.html" %}
+</div>
+
+<div class="panel">
+  <h2>Pipelines</h2>
+  {% if pipelines.is_empty() %}
+  <p class="muted">No pipelines yet — start one above.</p>
+  {% else %}
+  <table>
+    <tr><th>Status</th><th>Name</th><th>Stages</th><th>Agent</th><th>Started</th><th>Duration</th></tr>
+    {% for p in pipelines %}
+    <tr>
+      <td><span class="badge {{ p.meta.status.label() }}">{{ p.meta.status.label() }}</span></td>
+      <td><a href="/pipelines/{{ p.meta.id }}">{{ p.meta.name.as_deref().unwrap_or(&p.meta.id.to_string()) }}</a></td>
+      <td>{{ p.meta.stages.len() }}</td>
+      <td>{{ p.meta.agent }}</td>
+      <td>{{ p.meta.started_fmt() }}</td>
+      <td>{{ p.meta.duration_fmt() }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
 </div>
 {% endblock %}

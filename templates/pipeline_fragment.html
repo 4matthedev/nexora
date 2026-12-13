@@ -1,0 +1,41 @@
+<div class="panel">
+  <h1>
+    Pipeline
+    {% if let Some(name) = pipeline.meta.name %}<span class="muted">— {{ name }}</span>{% endif %}
+    <span class="badge {{ pipeline.meta.status.label() }}">{{ pipeline.meta.status.label() }}</span>
+  </h1>
+  <div class="meta-grid">
+    <span class="k">Agent</span><span>{{ pipeline.meta.agent }}</span>
+    <span class="k">Model</span><span>{{ pipeline.meta.model.as_deref().unwrap_or("—") }}</span>
+    <span class="k">Session</span><span><code>{{ pipeline.meta.session }}</code></span>
+    <span class="k">Auto-approve</span><span>{% if pipeline.meta.auto_approve %}yes{% else %}no{% endif %}</span>
+    <span class="k">Started</span><span>{{ pipeline.meta.started_fmt() }}</span>
+    <span class="k">Duration</span><span>{{ pipeline.meta.duration_fmt() }}</span>
+  </div>
+  {% if pipeline.meta.status.label() == "running" %}
+  <form method="post" action="/pipelines/{{ pipeline.meta.id }}/stop">
+    <button type="submit" class="danger">Stop pipeline</button>
+  </form>
+  {% endif %}
+</div>
+
+<div class="panel">
+  <h2>Stages</h2>
+  <table>
+    <tr><th>#</th><th>Status</th><th>Task</th><th>Run</th></tr>
+    {% for (i, stage) in pipeline.meta.stages.iter().enumerate() %}
+    <tr>
+      <td>{{ i + 1 }}</td>
+      <td><span class="badge {{ stage.status.label() }}">{{ stage.status.label() }}</span></td>
+      <td>{{ stage.task }}</td>
+      <td>
+        {% if let Some(run_id) = stage.run_id %}
+        <a href="/runs/{{ run_id }}">view run</a>
+        {% else %}
+        <span class="muted">—</span>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>

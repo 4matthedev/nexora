@@ -10,7 +10,7 @@ they go off the rails, keep the history.
 [![Release](https://img.shields.io/github/v/release/4matthedev/nexora)](https://github.com/4matthedev/nexora/releases)
 ![Rust](https://img.shields.io/badge/rust-1.100%2B-orange?logo=rust)
 ![License](https://img.shields.io/badge/license-MIT-blue)
-![Scope](https://img.shields.io/badge/v1-scope%3A_monitor%2Fdashboard-lightgrey)
+![Scope](https://img.shields.io/badge/v1.1-scope%3A_pipelines-lightgrey)
 
 </div>
 
@@ -20,10 +20,10 @@ Nexora spawns any [metis-compatible](https://github.com/4matthedev/metis-agent)
 agent binary, ingests its NDJSON event stream, and streams it live to your
 browser. One Rust binary, no database, no Node build step, no cloud.
 
-v1 is deliberately narrow — **monitor and control agent runs**. The event
-contract and run model are the seed for what Nexora becomes: an orchestration
-platform (routing, pipelines, multi-agent coordination). That direction is
-v2+; see [Roadmap](#roadmap).
+v1 was deliberately narrow — **monitor and control agent runs**. v1.1 adds the
+first orchestration layer: **pipelines** — sequential agent stages sharing one
+session context — plus secure API-key handoff and auto-approve passthrough.
+Routing and multi-agent coordination remain roadmap; see [Roadmap](#roadmap).
 
 ## Features
 
@@ -32,6 +32,14 @@ v2+; see [Roadmap](#roadmap).
   over SSE without a page reload.
 - **Start / stop runs from the browser** — task, agent binary, model, base URL,
   API key, working directory.
+- **Pipelines** — chain tasks into sequential agent stages that share one
+  metis session (`nexora-<pipeline-id>`) for real context continuity. Stop a
+  pipeline and the current stage dies with it; the rest never start.
+- **API keys via environment** — the key is handed to the agent as
+  `METIS_API_KEY` in its process environment, never in `argv` (invisible to
+  `ps`).
+- **Auto-approve passthrough** — one checkbox forwards `--auto-approve` to the
+  agent so unattended stages can use dangerous tools.
 - **Bring your own agent** — anything that speaks the metis `--json` NDJSON
   contract works. Ships great with
   [metis-agent](https://github.com/4matthedev/metis-agent) + llama.cpp /
@@ -56,7 +64,8 @@ nexora --data-dir /tmp/nexora serve     # where run records live
 ```
 
 Run records live in `~/.local/share/nexora/runs/<id>.jsonl`
-(`$XDG_DATA_HOME/nexora` wins if set).
+(`$XDG_DATA_HOME/nexora` wins if set); pipelines in
+`~/.local/share/nexora/pipelines/<id>.jsonl`.
 
 ## How it works
 
@@ -64,7 +73,9 @@ Run records live in `~/.local/share/nexora/runs/<id>.jsonl`
  browser ──HTTP/SSE──▶ nexora (axum)
                           │
                           ├─ spawns:  <agent> --json --once "<task>"
-                          │             (+ --model --base-url --api-key, cwd)
+                          │             (+ --model --base-url --session
+                          │              --system --auto-approve, cwd)
+                          │             API key via METIS_API_KEY env, not argv
                           │
             NDJSON stdout│
                           ▼
@@ -112,13 +123,17 @@ never fatal.
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/` | GET | Dashboard (start form + run history) |
+| `/` | GET | Dashboard (start form + pipelines + run history) |
 | `/runs` | POST | Start a run (form: task, agent, model, base_url, api_key, dir) |
 | `/runs/{id}` | GET | Run detail + transcript |
 | `/runs/{id}/fragment` | GET | Server-rendered run panel (live refresh) |
 | `/runs/{id}/stop` | POST | Stop a running run |
+| `/pipelines` | POST | Start a pipeline (form: name, tasks one-per-line, agent, model, base_url, api_key, dir, auto_approve) |
+| `/pipelines/{id}` | GET | Pipeline detail + stage table |
+| `/pipelines/{id}/fragment` | GET | Server-rendered pipeline panel (live refresh) |
+| `/pipelines/{id}/stop` | POST | Stop a pipeline (kills current stage, remaining stages never start) |
 | `/fragment` | GET | Server-rendered run list (live refresh) |
-| `/api/events` | GET | SSE stream of all run events + status changes |
+| `/api/events` | GET | SSE stream of run events, status changes, and pipeline progress |
 
 ## Security
 
@@ -127,10 +142,14 @@ never fatal.
 - Starting a run spawns the agent binary you name, with the task you typed.
   That is the point of the tool, but it means the dashboard is a control
   surface for whatever it can execute — keep it local.
-- An API key passed through the form is handed to the agent via `argv`,
-  visible in `ps` to other processes on the same machine. Acceptable for
-  localhost single-user use; a config-file handoff is the v2 fix.
-- Agent stderr is discarded in v1 — the NDJSON contract carries everything
+- An API key passed through the form is handed to the agent via the
+  `METIS_API_KEY` **environment variable** — never in `argv`, so it is not
+  readable in `ps` by other processes on the same machine. It is still only
+  in the agent process's environment: treat the dashboard as trusted local
+  software.
+- `--auto-approve` lets the agent execute dangerous tool calls unattended.
+  Only enable it for pipelines you would let run unsupervised anyway.
+- Agent stderr is discarded — the NDJSON contract carries everything
   the dashboard needs.
 
 ## Development
@@ -152,15 +171,19 @@ Working on the code? Read **[`AGENT.md`](AGENT.md)** — the project handbook
 
 - **v1 (done)** — monitor/dashboard: start, watch, stop runs; live transcripts;
   persisted history; NDJSON event contract.
-- **v2+** — orchestration: agent routing, pipelines, multi-agent coordination;
-  indexed storage (SQLite) for large histories; API-key file handoff; auth if
-  the dashboard is ever exposed beyond localhost.
+- **v1.1 (done)** — orchestration, first slice: pipelines (sequential stages,
+  shared session context), `METIS_API_KEY` env handoff, `--auto-approve`
+  passthrough, process-group kill on stop.
+- **v2+** — agent routing, multi-agent coordination, agent-to-agent
+  pipelines; indexed storage (SQLite) for large histories; auth if the
+  dashboard is ever exposed beyond localhost.
 
 ## Versioning & releases
 
 Every breakthrough is tagged and released on GitHub (`git tag v0.1.0 && git
 push --tags`). The release workflow builds the binary on any `v*` tag and
-attaches it to a GitHub Release. Final v1 completion: **v1.0.0**.
+attaches it to a GitHub Release. v1 completion: **v1.0.0**; first
+orchestration slice: **v1.1.0**.
 
 ## License
 

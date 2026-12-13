@@ -62,7 +62,13 @@ es.onmessage = (e) => {
   const msg = JSON.parse(e.data);
   const el = document.getElementById("live");
   if (!el) return;
-  if (typeof CURRENT_RUN !== "undefined") {
+  if (typeof CURRENT_PIPELINE !== "undefined") {
+    if (msg.kind !== "pipeline" || msg.pipeline_id !== CURRENT_PIPELINE) return;
+    fetch("/pipelines/" + CURRENT_PIPELINE + "/fragment")
+      .then(r => r.text())
+      .then(html => { el.innerHTML = html; });
+  } else if (typeof CURRENT_RUN !== "undefined") {
+    if (msg.kind !== "event" && msg.kind !== "status") return;
     if (msg.run_id !== CURRENT_RUN) return;
     fetch("/runs/" + CURRENT_RUN + "/fragment")
       .then(r => r.text())

@@ -3,6 +3,28 @@
 All notable changes to this project are documented here. Versions follow
 semantic versioning; every breakthrough is tagged and released on GitHub.
 
+## [1.1.0] - 2026-12-13
+
+### Added
+- **Pipelines**: sequential agent stages from the dashboard, sharing one
+  metis session (`nexora-<pipeline-id>`) for context continuity. Each stage is
+  a normal run linked back via `pipeline_id` + `stage`; pipeline detail page
+  with a live stage table; stopping a pipeline kills the current stage and
+  prevents the rest from starting.
+- **API-key env handoff**: the form key is passed as `METIS_API_KEY` in the
+  agent's environment instead of `argv` — no longer visible in `ps`.
+- **Auto-approve passthrough**: dashboard checkbox forwards `--auto-approve`
+  to the agent for unattended stages.
+- **Process-group kill**: children spawn with `process_group(0)`; stop does
+  `killpg(SIGKILL)` so grandchild subprocesses die and the reader sees EOF
+  (fixes runs stuck in `running` after stop).
+- Pipeline persistence under `~/.local/share/nexora/pipelines/<id>.jsonl`.
+
+### Tests
+- 11/11 green (6 unit + 5 integration), clippy clean. New integration cases:
+  stop kills the whole process group (regression for the orphan bug), pipeline
+  runs stages sequentially and links runs.
+
 ## [1.0.0] - 2026-12-13
 
 ### Added

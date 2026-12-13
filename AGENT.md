@@ -14,13 +14,15 @@ reverse-engineering the project from scratch.
 ## 1. What this project is
 
 **Nexora** is an AI agent orchestration platform written in **Rust (edition
-2021)**, shipped as a **single binary**. v1 scope is deliberately narrow: a
-localhost dashboard that **starts, watches, and stops agent runs**.
+2021)**, shipped as a **single binary**. v1 was deliberately narrow: a
+localhost dashboard that **starts, watches, and stops agent runs**. v1.1 adds
+the first orchestration layer: **pipelines** — sequential agent stages sharing
+one session context.
 
 It does not implement the agents. It spawns any metis-compatible agent binary
 with `--json --once "<task>"` and ingests its NDJSON stdout. The event
-contract and run model are the platform seed — routing, pipelines, and
-multi-agent coordination are **v2+** and must not leak into v1 code paths.
+contract and run model are the platform seed — routing and multi-agent
+coordination are **v2+** and must not leak into current code paths.
 
 Stack: `axum` (HTTP/SSE) + `askama` (server-rendered templates) + `tokio`
 (runtime, subprocesses) + `serde`/`serde_json` + `chrono` + `uuid` + `clap` +
@@ -39,16 +41,19 @@ nexora/
 │   ├── lib.rs              # pub re-export of modules for integration tests
 │   ├── events.rs           # AgentEvent enum + parse_line (NDJSON contract)
 │   ├── store.rs            # Run/RunMeta/RunStatus, JSONL persistence
+│   ├── pipeline.rs         # PipelineMeta/PipelineStore/PipelineRunner: sequential stages
 │   ├── spawn.rs            # Runner: subprocess lifecycle, read_stream, stop
 │   └── server.rs           # routes, handlers, templates, SSE, EventView
 ├── templates/
 │   ├── layout.html         # CSS + header + global SSE script (one EventSource)
-│   ├── index.html          # dashboard: start form + runs table (div#live)
+│   ├── index.html          # dashboard: run form + pipeline form + runs table (div#live)
 │   ├── run.html            # detail: back link + div#live + CURRENT_RUN const
+│   ├── pipeline.html       # detail: div#live + CURRENT_PIPELINE const
 │   ├── fragment.html       # run panel + transcript (single render source)
+│   ├── pipeline_fragment.html  # pipeline panel + stage table (single render source)
 │   └── list_fragment.html  # runs table only (list live-refresh source)
 ├── tests/
-│   └── integration.rs      # fake-agent e2e: done / killed / crash→error
+│   └── integration.rs      # fake-agent e2e: done / killed / process-group / crash / pipeline
 └── .github/workflows/release.yml  # builds + attaches binary on v* tags
 ```
 
@@ -78,7 +83,19 @@ nexora/
 6. **Templates are the view layer.** Askama structs in `server.rs` must match
    template variables exactly (compile-time checked). Display formatting that
    templates can't do (chrono types, Options) lives in small `*_fmt()` methods
-   on `store.rs` types — not in templates.
+   on `store.rs` types (`format_duration` is shared by runs and pipelines) —
+   not in templates.
+7. **Pipelines are sequential and linked.** Stages run one at a time in order,
+   each a normal run with its own JSONL file, linked back via
+   `RunMeta.pipeline_id` + `stage`. All stages of one pipeline share the
+   metis session `nexora-<pipeline-id>` for context continuity. Never run
+   stages in parallel; never start a stage after the pipeline is stopped.
+8. **Stopping kills the whole process group.** `read_stream`'s stop path does
+   `killpg(SIGKILL)` on the child's process group (children are spawned with
+   `process_group(0)`), then falls back to `child.start_kill()`. Grandchild
+   shell-tool subprocesses inherit the stdout pipe — without the group kill
+   the reader never sees EOF and the run hangs in `running` forever.
+   Regression-tested in `tests/integration.rs`.
 
 ---
 
@@ -98,10 +115,10 @@ nexora/
 
 ## 5. Known shortcuts (deliberate, documented)
 
-- `shortcut: scan-based run listing (reads every .jsonl), fine at v1 scale — add an index file or SQLite when history grows large.`
+- `shortcut: scan-based run listing (reads every .jsonl), fine at current scale — add an index file or SQLite when history grows large.`
 - `shortcut: agent stderr discarded (stdout NDJSON carries everything), revisit if agents need crash diagnostics.`
-- `shortcut: api-key via argv (visible in ps on same machine), acceptable for localhost single-user — move to a config file / env handoff in v2.`
 - `shortcut: SSE broadcast capacity 1024 with drop-and-self-heal semantics, no replay buffer — runs are persisted, so re-fetch is the recovery path.`
+- API keys are handed via `METIS_API_KEY` env (fixed in 1.1.0; was argv before).
 
 ---
 
@@ -113,6 +130,7 @@ nexora/
 | New dashboard field | `store.rs` (RunMeta/Run + `*_fmt` helpers) → template | `cargo build` (askama checks at compile time) |
 | New route/handler | `server.rs` | manual: `cargo run` + curl |
 | Spawn behavior | `spawn.rs` | `tests/integration.rs` (fake agent) |
+| Pipeline behavior | `pipeline.rs` | `tests/integration.rs` (2-stage pipeline test) |
 | Storage format | `store.rs` | store unit tests (round-trip + torn-write) |
 
 ```sh
@@ -134,4 +152,5 @@ a case there before touching `read_stream`.
 3. `git tag v<X.Y.Z> && git push origin main --tags` —
    `.github/workflows/release.yml` builds `target/release/nexora` and attaches
    it to the GitHub Release with generated notes.
-4. Final completion target: **v1.0.0**.
+4. Released: **v1.0.0** (v1 complete), **v1.1.0** (pipelines + env key
+   handoff + auto-approve).

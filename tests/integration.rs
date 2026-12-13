@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use nexora::pipeline::{PipelineRunner, PipelineStatus, PipelineStore, StartPipeline};
 use nexora::spawn::{Runner, ServerEvent, StartRun};
 use nexora::store::{RunStatus, Store};
 use tokio::sync::broadcast;
@@ -66,6 +67,10 @@ fn start_req(agent: &str, task: &str) -> StartRun {
         base_url: None,
         api_key: None,
         dir: None,
+        session: None,
+        system: None,
+        auto_approve: false,
+        pipeline: None,
     }
 }
 
@@ -106,6 +111,56 @@ async fn stop_kills_run() {
 }
 
 #[tokio::test]
+async fn stop_kills_whole_process_group() {
+    // Agent spawns a background grandchild (`sleep 30`) that inherits stdout.
+    // If stop only killed the agent, the grandchild would survive and keep the
+    // stdout pipe open — the run would never reach a terminal status.
+    let pidfile = std::env::temp_dir().join(format!("nexora-pid-{}", Uuid::new_v4()));
+    let body = format!("sleep 30 & echo $! > {}\nwait", pidfile.display());
+    let (agent, agent_dir) = fake_agent(&body);
+    let (runner, mut rx, data_dir) = setup();
+
+    let id = runner.start(start_req(&agent, "long task")).unwrap();
+    // Wait until the agent has spawned the grandchild and recorded its pid.
+    for _ in 0..200 {
+        if pidfile.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(pidfile.exists(), "agent should have spawned a grandchild");
+
+    assert!(runner.stop(id), "stop should signal a running run");
+    // Reaching Killed requires stdout EOF, i.e. every writer (agent +
+    // grandchild) is dead — so this also proves the group was killed.
+    assert_eq!(wait_status(&mut rx, id).await, RunStatus::Killed);
+
+    // The grandchild must be gone, not orphaned.
+    let pid = std::fs::read_to_string(&pidfile).unwrap().trim().to_string();
+    let mut gone = false;
+    for _ in 0..100 {
+        let alive = std::process::Command::new("kill")
+            .arg("-0")
+            .arg(&pid)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !alive {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(gone, "grandchild {pid} should have been killed with the process group");
+
+    std::fs::remove_file(&pidfile).ok();
+    std::fs::remove_dir_all(&agent_dir).ok();
+    std::fs::remove_dir_all(&data_dir).ok();
+}
+
+#[tokio::test]
 async fn agent_exiting_without_terminal_event_is_error() {
     // Emits one event then exits 3 without done/error.
     let (agent, agent_dir) = fake_agent("echo '{\"step\":1,\"type\":\"step\"}'\nexit 3");
@@ -120,4 +175,50 @@ async fn agent_exiting_without_terminal_event_is_error() {
 
     std::fs::remove_dir_all(&agent_dir).ok();
     std::fs::remove_dir_all(&data_dir).ok();
+}
+
+#[tokio::test]
+async fn pipeline_runs_stages_sequentially_and_links_runs() {
+    let (agent, agent_dir) = fake_agent(&format!("cat <<'EOF'\n{CANNED}\nEOF"));
+    let data = std::env::temp_dir().join(format!("nexora-data-{}", Uuid::new_v4()));
+    let store = Store::new(&data).unwrap();
+    let (tx, _rx) = broadcast::channel::<ServerEvent>(64);
+    let runner = std::sync::Arc::new(Runner::new(store, tx.clone()));
+    let pipelines = PipelineRunner::new(PipelineStore::new(&data).unwrap(), runner.clone(), tx);
+
+    let id = pipelines
+        .start(StartPipeline {
+            name: None,
+            tasks: vec!["first stage".into(), "second stage".into()],
+            agent: agent.clone(),
+            model: None,
+            base_url: None,
+            api_key: None,
+            dir: None,
+            auto_approve: false,
+        })
+        .unwrap();
+
+    // Poll until the pipeline reaches a terminal status.
+    let pipeline = loop {
+        let p = pipelines.store().get(id).unwrap().unwrap();
+        if p.meta.status != PipelineStatus::Running {
+            break p;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(pipeline.meta.status, PipelineStatus::Done);
+    assert_eq!(pipeline.meta.stages.len(), 2);
+    assert!(pipeline.meta.stages.iter().all(|s| s.status == nexora::pipeline::StageStatus::Done));
+    // Every stage is a real run, linked back to this pipeline.
+    for (i, stage) in pipeline.meta.stages.iter().enumerate() {
+        let run_id = stage.run_id.unwrap();
+        let run = runner.store().get(run_id).unwrap().unwrap();
+        assert_eq!(run.meta.status, RunStatus::Done);
+        assert_eq!(run.meta.pipeline_id, Some(id));
+        assert_eq!(run.meta.stage, Some(i));
+    }
+
+    std::fs::remove_dir_all(&agent_dir).ok();
+    std::fs::remove_dir_all(&data).ok();
 }

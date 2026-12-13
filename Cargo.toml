@@ -1,6 +1,6 @@
 [package]
 name = "nexora"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "AI agent orchestration platform — monitor and control agent runs"
 license = "MIT"
@@ -16,6 +16,11 @@ chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
+
+# killpg: stop an agent's whole process group (its shell-tool subprocesses
+# inherit stdout and would otherwise keep the run alive after a stop).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [profile.release]
 strip = true
