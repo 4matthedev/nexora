@@ -3,6 +3,24 @@
 All notable changes to this project are documented here. Versions follow
 semantic versioning; every breakthrough is tagged and released on GitHub.
 
+## [1.2.0] - 2026-12-13
+
+### Added
+- **SQLite list index**: run and pipeline lists are served from a bundled
+  SQLite index (`<data-dir>/index.db`) in one query instead of re-reading and
+  re-parsing every JSONL file. Compiled in via `rusqlite` `bundled` — no
+  system dependency, single binary preserved.
+- The index is a **derived cache**: JSONL files stay the source of truth,
+  detail views still read them, and the index reconciles from them on startup
+  (only records missing from the index). Deleting or corrupting `index.db`
+  never loses data — Nexora rebuilds it.
+
+### Tests
+- 14/14 green (9 unit + 5 integration), clippy clean. New index unit tests:
+  upsert/list round-trip, newest-first ordering, and reconciliation of
+  pre-existing files. Live smoke test verified list-via-index and
+  cross-restart persistence.
+
 ## [1.1.0] - 2026-12-13
 
 ### Added

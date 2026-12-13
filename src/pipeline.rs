@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
 
+use crate::index::Index;
 use crate::spawn::{Runner, ServerEvent, StartRun};
 use crate::store::RunStatus;
 
@@ -124,14 +125,16 @@ impl PipelineMeta {
 #[derive(Clone)]
 pub struct PipelineStore {
     dir: PathBuf,
+    /// Derived SQLite index (shared with the run store) so `list` is one query.
+    index: Arc<Index>,
 }
 
 impl PipelineStore {
-    pub fn new(data_dir: &Path) -> Result<PipelineStore> {
+    pub fn new(data_dir: &Path, index: Arc<Index>) -> Result<PipelineStore> {
         let dir = data_dir.join("pipelines");
         std::fs::create_dir_all(&dir)
             .with_context(|| format!("creating pipeline directory {}", dir.display()))?;
-        Ok(PipelineStore { dir })
+        Ok(PipelineStore { dir, index })
     }
 
     fn path(&self, id: Uuid) -> PathBuf {
@@ -145,7 +148,13 @@ impl PipelineStore {
         }
         let line = serde_json::to_string(&Wrapper { meta }).context("serializing pipeline")?;
         std::fs::write(self.path(meta.id), format!("{line}\n"))
-            .with_context(|| format!("writing pipeline {}", meta.id))
+            .with_context(|| format!("writing pipeline {}", meta.id))?;
+        // Refresh the list cache; a failure is logged, not fatal (the file is
+        // durable and reconciliation heals any drift).
+        if let Err(e) = self.index.upsert_pipeline(meta) {
+            eprintln!("nexora: index: failed to upsert pipeline {}: {e}", meta.id);
+        }
+        Ok(())
     }
 
     pub fn get(&self, id: Uuid) -> Result<Option<Pipeline>> {
@@ -166,23 +175,16 @@ impl PipelineStore {
         Ok(Some(Pipeline { meta }))
     }
 
-    /// All pipelines, newest first.
+    /// All pipelines, newest first. Served from the SQLite index (one query)
+    /// rather than reading every file; detail views use `get`, which reads the
+    /// JSONL file.
     pub fn list(&self) -> Result<Vec<Pipeline>> {
-        let mut out = Vec::new();
-        let entries: Vec<PathBuf> = std::fs::read_dir(&self.dir)
-            .with_context(|| format!("reading {}", self.dir.display()))?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("jsonl"))
-            .collect();
-        for path in entries {
-            let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").parse().unwrap_or_default();
-            if let Ok(Some(p)) = self.get(id) {
-                out.push(p);
-            }
-        }
-        out.sort_by_key(|p| std::cmp::Reverse(p.meta.started_at));
-        Ok(out)
+        Ok(self
+            .index
+            .list_pipelines()?
+            .into_iter()
+            .map(|meta| Pipeline { meta })
+            .collect())
     }
 }
 

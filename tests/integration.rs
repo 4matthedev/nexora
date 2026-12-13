@@ -1,13 +1,21 @@
 //! End-to-end run lifecycle against a fake agent that emits canned NDJSON.
 //! No real model, network, or API key needed.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use nexora::index::Index;
 use nexora::pipeline::{PipelineRunner, PipelineStatus, PipelineStore, StartPipeline};
 use nexora::spawn::{Runner, ServerEvent, StartRun};
 use nexora::store::{RunStatus, Store};
 use tokio::sync::broadcast;
 use uuid::Uuid;
+
+/// Open a store over `data` with its own index connection (for assertions that
+/// re-read from disk in a test). The index reconciles from the JSONL files.
+fn open_store(data: &std::path::Path) -> Store {
+    Store::new(data, Arc::new(Index::new(data).unwrap())).unwrap()
+}
 
 /// The metis NDJSON contract, canned.
 const CANNED: &str = concat!(
@@ -39,7 +47,8 @@ fn fake_agent(body: &str) -> (String, std::path::PathBuf) {
 
 fn setup() -> (Runner, broadcast::Receiver<ServerEvent>, std::path::PathBuf) {
     let data = std::env::temp_dir().join(format!("nexora-data-{}", Uuid::new_v4()));
-    let store = Store::new(&data).unwrap();
+    let index = Arc::new(Index::new(&data).unwrap());
+    let store = Store::new(&data, index).unwrap();
     let (tx, rx) = broadcast::channel::<ServerEvent>(64);
     (Runner::new(store, tx), rx, data)
 }
@@ -87,7 +96,7 @@ async fn run_completes_and_persists() {
     assert_eq!(run.events.len(), 5);
     assert!(run.meta.ended_at.is_some());
     // The file on disk agrees with memory.
-    let on_disk = Store::new(&data_dir).unwrap().get(id).unwrap().unwrap();
+    let on_disk = open_store(&data_dir).get(id).unwrap().unwrap();
     assert_eq!(on_disk.events.len(), 5);
 
     std::fs::remove_dir_all(&agent_dir).ok();
@@ -181,10 +190,12 @@ async fn agent_exiting_without_terminal_event_is_error() {
 async fn pipeline_runs_stages_sequentially_and_links_runs() {
     let (agent, agent_dir) = fake_agent(&format!("cat <<'EOF'\n{CANNED}\nEOF"));
     let data = std::env::temp_dir().join(format!("nexora-data-{}", Uuid::new_v4()));
-    let store = Store::new(&data).unwrap();
+    // One index shared by both stores, exactly as main.rs wires them.
+    let index = Arc::new(Index::new(&data).unwrap());
+    let store = Store::new(&data, index.clone()).unwrap();
     let (tx, _rx) = broadcast::channel::<ServerEvent>(64);
     let runner = std::sync::Arc::new(Runner::new(store, tx.clone()));
-    let pipelines = PipelineRunner::new(PipelineStore::new(&data).unwrap(), runner.clone(), tx);
+    let pipelines = PipelineRunner::new(PipelineStore::new(&data, index).unwrap(), runner.clone(), tx);
 
     let id = pipelines
         .start(StartPipeline {

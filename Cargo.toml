@@ -1,6 +1,6 @@
 [package]
 name = "nexora"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 description = "AI agent orchestration platform — monitor and control agent runs"
 license = "MIT"
@@ -16,6 +16,10 @@ chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
+# Derived SQLite index so list views don't re-read every JSONL file. The
+# `bundled` feature compiles SQLite into the binary — no system dependency,
+# single-binary guarantee preserved. JSONL stays the source of truth.
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 # killpg: stop an agent's whole process group (its shell-tool subprocesses
 # inherit stdout and would otherwise keep the run alive after a stop).

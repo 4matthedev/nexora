@@ -11,6 +11,7 @@ use std::sync::Arc;
 use clap::Parser;
 use tokio::sync::broadcast;
 
+use nexora::index;
 use nexora::pipeline;
 use nexora::server::{router, AppState};
 use nexora::spawn::{Runner, ServerEvent};
@@ -59,19 +60,24 @@ async fn main() -> anyhow::Result<()> {
         None => "127.0.0.1:7777".to_string(),
     };
 
-    let store = Store::new(&data_dir(&cli))?;
+    let data = data_dir(&cli);
+    // One SQLite index shared by the run and pipeline stores; it reconciles
+    // itself against the JSONL records on open, so list views never re-read
+    // every file. JSONL stays the source of truth.
+    let index = Arc::new(index::Index::new(&data)?);
+    let store = Store::new(&data, index.clone())?;
     // Capacity headroom for streamed text deltas; a lagging SSE client drops
     // messages but self-heals because live pages re-fetch fragments anyway.
     let (tx, _rx) = broadcast::channel::<ServerEvent>(1024);
     let runner = Arc::new(Runner::new(store, tx.clone()));
-    let pipeline_store = pipeline::PipelineStore::new(&data_dir(&cli))?;
+    let pipeline_store = pipeline::PipelineStore::new(&data, index)?;
     let pipelines = Arc::new(pipeline::PipelineRunner::new(pipeline_store, runner.clone(), tx));
     let app = router(AppState { runner, pipelines });
 
     let listener = tokio::net::TcpListener::bind(&listen).await?;
     println!(
         "nexora dashboard on http://{listen}  (data: {})",
-        data_dir(&cli).display()
+        data.display()
     );
     axum::serve(listener, app).await?;
     Ok(())

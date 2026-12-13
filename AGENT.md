@@ -41,6 +41,7 @@ nexora/
 │   ├── lib.rs              # pub re-export of modules for integration tests
 │   ├── events.rs           # AgentEvent enum + parse_line (NDJSON contract)
 │   ├── store.rs            # Run/RunMeta/RunStatus, JSONL persistence
+│   ├── index.rs            # SQLite list index (derived cache over the JSONL)
 │   ├── pipeline.rs         # PipelineMeta/PipelineStore/PipelineRunner: sequential stages
 │   ├── spawn.rs            # Runner: subprocess lifecycle, read_stream, stop
 │   └── server.rs           # routes, handlers, templates, SSE, EventView
@@ -96,6 +97,15 @@ nexora/
    shell-tool subprocesses inherit the stdout pipe — without the group kill
    the reader never sees EOF and the run hangs in `running` forever.
    Regression-tested in `tests/integration.rs`.
+9. **JSONL is the truth; the SQLite index is a cache.** `index.rs` keeps a
+   derived index (`<data-dir>/index.db`) of serialized metas so list views are
+   one query instead of reading every file. The JSONL files stay the source of
+   truth: detail views (`get`) read the files, and the index reconciles from
+   them on startup (only records missing from the index). Never treat the
+   index as authoritative — deleting or corrupting it must never lose data;
+   Nexora rebuilds it. Every meta change (`Store::create`, `set_status`,
+   `PipelineStore::write`) upserts the index; a failed upsert is logged, not
+   fatal, because reconciliation heals drift.
 
 ---
 
@@ -115,7 +125,6 @@ nexora/
 
 ## 5. Known shortcuts (deliberate, documented)
 
-- `shortcut: scan-based run listing (reads every .jsonl), fine at current scale — add an index file or SQLite when history grows large.`
 - `shortcut: agent stderr discarded (stdout NDJSON carries everything), revisit if agents need crash diagnostics.`
 - `shortcut: SSE broadcast capacity 1024 with drop-and-self-heal semantics, no replay buffer — runs are persisted, so re-fetch is the recovery path.`
 - API keys are handed via `METIS_API_KEY` env (fixed in 1.1.0; was argv before).
@@ -153,4 +162,4 @@ a case there before touching `read_stream`.
    `.github/workflows/release.yml` builds `target/release/nexora` and attaches
    it to the GitHub Release with generated notes.
 4. Released: **v1.0.0** (v1 complete), **v1.1.0** (pipelines + env key
-   handoff + auto-approve).
+   handoff + auto-approve), **v1.2.0** (SQLite list index).

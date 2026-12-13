@@ -18,7 +18,8 @@ they go off the rails, keep the history.
 
 Nexora spawns any [metis-compatible](https://github.com/4matthedev/metis-agent)
 agent binary, ingests its NDJSON event stream, and streams it live to your
-browser. One Rust binary, no database, no Node build step, no cloud.
+browser. One Rust binary, no external database (a bundled SQLite index keeps
+lists fast), no Node build step, no cloud.
 
 v1 was deliberately narrow — **monitor and control agent runs**. v1.1 adds the
 first orchestration layer: **pipelines** — sequential agent stages sharing one
@@ -46,6 +47,10 @@ Routing and multi-agent coordination remain roadmap; see [Roadmap](#roadmap).
   LM Studio / Ollama, or any OpenAI-compatible endpoint.
 - **History that survives** — every run is an append-only NDJSON file; torn
   writes and crashes never corrupt earlier records.
+- **Fast lists at any scale** — a bundled SQLite index (reconciled from the
+  JSONL files on startup) serves the run/pipeline lists in one query instead
+  of re-reading every file. The JSONL files stay the source of truth, so the
+  index is a cache: delete it and Nexora rebuilds it.
 - **Local-first** — binds `127.0.0.1` only, works fully offline.
 
 ## Quick start
@@ -162,7 +167,8 @@ cargo run         # serve on 127.0.0.1:7777
 
 Integration tests (`tests/integration.rs`) spawn a fake bash agent emitting
 canned NDJSON — no real model or network needed. They cover: full completion
-+ persistence, stop → killed, and crash-without-terminal-event → error.
++ persistence, stop → killed, process-group kill (no orphaned subprocesses),
+crash-without-terminal-event → error, and sequential pipeline stages.
 
 Working on the code? Read **[`AGENT.md`](AGENT.md)** — the project handbook
 (structure, invariants, conventions, how to change things safely).
@@ -174,16 +180,17 @@ Working on the code? Read **[`AGENT.md`](AGENT.md)** — the project handbook
 - **v1.1 (done)** — orchestration, first slice: pipelines (sequential stages,
   shared session context), `METIS_API_KEY` env handoff, `--auto-approve`
   passthrough, process-group kill on stop.
+- **v1.2 (done)** — bundled SQLite index so list views stay fast at scale;
+  JSONL remains the source of truth and the index reconciles from it.
 - **v2+** — agent routing, multi-agent coordination, agent-to-agent
-  pipelines; indexed storage (SQLite) for large histories; auth if the
-  dashboard is ever exposed beyond localhost.
+  pipelines; auth if the dashboard is ever exposed beyond localhost.
 
 ## Versioning & releases
 
 Every breakthrough is tagged and released on GitHub (`git tag v0.1.0 && git
 push --tags`). The release workflow builds the binary on any `v*` tag and
 attaches it to a GitHub Release. v1 completion: **v1.0.0**; first
-orchestration slice: **v1.1.0**.
+orchestration slice: **v1.1.0**; SQLite list index: **v1.2.0**.
 
 ## License
 

@@ -5,6 +5,7 @@
 //! partial final line is harmless (events.rs drops malformed lines).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -12,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::events::AgentEvent;
+use crate::index::Index;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -109,18 +111,23 @@ pub fn format_duration(ms: Option<u64>) -> String {
 pub struct StoredRun {
     pub run: Run,
     path: PathBuf,
+    /// Derived index, so status changes refresh the list view's cache.
+    index: Arc<Index>,
 }
 
 pub struct Store {
     dir: PathBuf,
+    /// Derived SQLite index (shared with the pipeline store) so `list` is one
+    /// query instead of reading every file. JSONL remains the source of truth.
+    index: Arc<Index>,
 }
 
 impl Store {
-    pub fn new(data_dir: &Path) -> Result<Store> {
+    pub fn new(data_dir: &Path, index: Arc<Index>) -> Result<Store> {
         let dir = data_dir.join("runs");
         std::fs::create_dir_all(&dir)
             .with_context(|| format!("creating run directory {}", dir.display()))?;
-        Ok(Store { dir })
+        Ok(Store { dir, index })
     }
 
     /// Create a new run record (status Running) and write its meta line.
@@ -150,33 +157,34 @@ impl Store {
         let mut file = std::fs::File::create(&path)
             .with_context(|| format!("creating run file {}", path.display()))?;
         write_meta_line(&mut file, &meta)?;
+        // Index the new record so list views see it without a file scan. A
+        // failed index write is logged, not fatal: the JSONL file is already
+        // durable and reconciliation will pick this up later.
+        if let Err(e) = self.index.upsert_run(&meta) {
+            eprintln!("nexora: index: failed to upsert run {id}: {e}");
+        }
         Ok(StoredRun {
             run: Run {
                 meta,
                 events: Vec::new(),
             },
             path,
+            index: self.index.clone(),
         })
     }
 
-    /// All runs, newest first. Reads every file; fine at v1 scale (the noted
-    /// upgrade path is an index file or SQLite once history grows large).
+    /// All runs, newest first. Served from the SQLite index (one query) rather
+    /// than reading every file; events are not loaded here because list views
+    /// don't render them. Detail views use `get`, which reads the JSONL file.
     pub fn list(&self) -> Result<Vec<Run>> {
-        let mut runs = Vec::new();
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(&self.dir)
-            .with_context(|| format!("reading {}", self.dir.display()))?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("jsonl"))
-            .collect();
-        entries.sort();
-        for path in entries {
-            if let Ok(run) = load_run(&path) {
-                runs.push(run);
-            }
-        }
-        runs.sort_by_key(|r| std::cmp::Reverse(r.meta.started_at));
-        Ok(runs)
+        let metas = self.index.list_runs()?;
+        Ok(metas
+            .into_iter()
+            .map(|meta| Run {
+                meta,
+                events: Vec::new(),
+            })
+            .collect())
     }
 
     pub fn get(&self, id: Uuid) -> Result<Option<Run>> {
@@ -212,7 +220,13 @@ impl StoredRun {
         {
             self.run.meta.ended_at = Some(Utc::now());
         }
-        self.rewrite()
+        self.rewrite()?;
+        // Keep the list cache in sync with the new status; a failure here is
+        // logged, not fatal (the file is durable, reconciliation heals drift).
+        if let Err(e) = self.index.upsert_run(&self.run.meta) {
+            eprintln!("nexora: index: failed to update run status: {e}");
+        }
+        Ok(())
     }
 
     fn rewrite(&self) -> Result<()> {
@@ -268,7 +282,7 @@ mod tests {
     #[test]
     fn create_append_status_round_trip() {
         let dir = std::env::temp_dir().join(format!("nexora-test-{}", Uuid::new_v4()));
-        let store = Store::new(&dir).unwrap();
+        let store = Store::new(&dir, Arc::new(Index::new(&dir).unwrap())).unwrap();
 
         let mut stored = store
             .create(
@@ -308,7 +322,7 @@ mod tests {
     #[test]
     fn malformed_event_line_is_skipped_on_load() {
         let dir = std::env::temp_dir().join(format!("nexora-test-{}", Uuid::new_v4()));
-        let store = Store::new(&dir).unwrap();
+        let store = Store::new(&dir, Arc::new(Index::new(&dir).unwrap())).unwrap();
         let mut stored = store.create("t", "/bin/true", None, None, None).unwrap();
         stored.push_event(&AgentEvent::Step { step: 1 }).unwrap();
         // Simulate a torn write: append garbage directly.
